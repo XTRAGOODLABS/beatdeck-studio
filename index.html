@@ -2631,13 +2631,13 @@ mk2ScreenButton.onclick=()=>setMk2Screens(!mk2ScreensOn);
 setInterval(updateMk2Display,250);
 
 // Sampler editing, voice lifetime, controller pages, and recoverable live audio.
-const SAMPLE_DEFAULTS={pitch:0,gain:1,pan:0,cutoff:20000,resonance:0.7,attack:0.003,decay:0.08,sustain:1,release:0.02,fadeIn:0,fadeOut:0,mode:"oneshot"};
+const SAMPLE_DEFAULTS={pitch:0,gain:1,pan:0,cutoff:20000,resonance:0.7,attack:0.003,decay:0.08,sustain:1,release:0.02,fadeIn:0,fadeOut:0,stretch:1,mode:"oneshot"};
 const sampleHistory=[], heldSampleKeys=new Map(), sampleVoiceSets=new WeakMap();
 let sampleMono=true, samplerPage="trim", samplerZoom=1, sampleViewPosition=0.5, trimDrag=null, sampleEditStamp={field:null,time:-1e9};
 let audioResumeTask=null, audioStartToken=0, audioStarting=false, soundStalled=false, soundClock={ctx:null,time:0,misses:0};
 const byId=id=>document.getElementById(id);
 const sampleFieldMap={trimStart:"start",trimEnd:"end",slicePitch:"pitch",sliceGain:"gain",slicePan:"pan",sliceCutoff:"cutoff",sliceResonance:"resonance",sliceAttack:"attack",sliceDecay:"decay",sliceSustain:"sustain",sliceRelease:"release",sliceMode:"mode",sliceFadeIn:"fadeIn",sliceFadeOut:"fadeOut"};
-const sampleLimits={pitch:[-24,24],gain:[0,2],pan:[-1,1],cutoff:[20,20000],resonance:[0.1,20],attack:[0,5],decay:[0,5],sustain:[0,1],release:[0.005,5]};
+const sampleLimits={stretch:[0.25,4],pitch:[-24,24],gain:[0,2],pan:[-1,1],cutoff:[20,20000],resonance:[0.1,20],attack:[0,5],decay:[0,5],sustain:[0,1],release:[0.005,5]};
 function sampleSettings(sl){ return Object.assign({},SAMPLE_DEFAULTS,sl||{}); }
 function cleanSlice(sl){
   const d=sampleBuf?.duration||1, frame=1/(sampleBuf?.sampleRate||44100), p=sampleSettings(sl);
@@ -2840,7 +2840,7 @@ function stopSampleVoices(){
 function releaseSampleKey(key){const voice=heldSampleKeys.get(key);if(voice){heldSampleKeys.delete(key);if(voice.pending)voice.cancelled=voice.mode!=="oneshot";else voice.release();}}
 function playSamplerVoice(n,t,vel,options={}){
   if(!sampleBuf||laneMuted[CHOP+chopContextTrack]||!slices[n])return null;
-  const ctx=ac,p=cleanSlice(slices[n]), set=voicesFor(ctx), playbackRate=options.prepared?1:rate()*Math.pow(2,(p.pitch+(options.pitch||0))/12), length=options.prepared?options.prepared.duration:p.end-p.start;
+  const ctx=ac,p=cleanSlice(slices[n]), set=voicesFor(ctx), playbackRate=options.prepared&&!options.preparedTape?1:rate()*Math.pow(2,(p.pitch+(options.pitch||0))/12), length=options.prepared?options.prepared.duration:p.end-p.start;
   if(options.forceGate&&p.mode==="oneshot")p.mode="hold";
   if(options.automated)Object.assign(p,options.automated);
   if(sampleMono)for(const old of set)old.release(t,0.006);
@@ -4154,6 +4154,7 @@ if(window.beatdeckSys){
 <script src="bars.js"></script>
 <script src="count.js"></script>
 <script src="letters.js"></script>
+<script src="stretch.js"></script>
 <script src="songs.js"></script>
 <script src="mk3-live.js"></script>
 <script src="autoconnect.js"></script>

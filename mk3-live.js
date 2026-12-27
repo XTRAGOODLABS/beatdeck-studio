@@ -179,9 +179,14 @@
       ['Feel',human+'%',human/100,n=>whole('h',n/10,i=>setHuman(clamp(human+i,0,100)))],
       ['Master',master.value+'%',master.value/100,n=>whole('m',n/10,i=>setMaster(clamp(+master.value+i,0,100)))]];
     if(inStems()&&stems().state().set!==null)return [...stems().names.map((t,i)=>{const l=CHOP+i;return [t,laneMuted[l]?'off':pct(laneVol[l]),laneVol[l],n=>setLaneVol(l,clamp(laneVol[l]+n/1000))];}),...main];
-    return [...main,
-      ...(chop?[['Start',s.start.toFixed(2)+'s',BD.getParam('trimStart'),n=>BD.setParam('trimStart',BD.getParam('trimStart')+n/4000)],
-        ['End',s.end.toFixed(2)+'s',BD.getParam('trimEnd'),n=>BD.setParam('trimEnd',BD.getParam('trimEnd')+n/4000)],
+    const Z=window.BeatdeckStretchChop,places=samplerZoom>8?3:2;
+    // Chops: the left knobs work on the waveform above them. Tempo, swing and volume keep their own buttons.
+    const view=chop&&Z?[['Zoom',samplerZoom>1?(+samplerZoom.toFixed(1))+'×':'off',Math.log2(samplerZoom)/6,n=>whole('z',n/12,i=>Z.zoomBy(i))],
+      ['Move',samplerZoom>1?Math.round(sampleViewPosition*100)+'%':'–',samplerZoom>1?sampleViewPosition:0,n=>{if(!Z.move(n/500))say('Turn Zoom first');}],
+      ['Length',Math.round(BD.getStretch()*100)+'%',(Math.log2(BD.getStretch())+2)/4,n=>whole('l',n/10,i=>{Z.percent(BD.getStretch()*100+i);say('Length '+Math.round(BD.getStretch()*100)+'% · '+BD.chopSeconds().toFixed(2)+' sec');})],main[3]]:main;
+    return [...view,
+      ...(chop?[['Start',s.start.toFixed(places)+'s',BD.getParam('trimStart'),n=>Z?Z.trimEdge('start',n/4000):BD.setParam('trimStart',BD.getParam('trimStart')+n/4000)],
+        ['End',s.end.toFixed(places)+'s',BD.getParam('trimEnd'),n=>Z?Z.trimEdge('end',n/4000):BD.setParam('trimEnd',BD.getParam('trimEnd')+n/4000)],
         ['Pitch',(s.pitch>0?'+':'')+Math.round(s.pitch*100)/100,(s.pitch+24)/48,n=>whole('p',n/40,i=>BD.stepPitch(i))],
         ['Filter',s.cutoff>=1000?(s.cutoff/1000).toFixed(1)+'k':Math.round(s.cutoff)+'',BD.getParam('cutoff'),n=>BD.setParam('cutoff',BD.getParam('cutoff')+n/1500)]]
        :[['Volume',pct(laneVol[selLane]),laneVol[selLane],n=>setLaneVol(selLane,clamp(laneVol[selLane]+n/1000))],null,null,null])];
@@ -252,6 +257,12 @@
   function knobs(x,ks){ks.forEach((k,i)=>{if(!k)return;const l=i*120;txt(x,k[0],l+60,222,15,'#9aa3b2','center',108);txt(x,k[1],l+60,243,21,'#fff','center',108);x.fillStyle='#2a2f39';x.fillRect(l+10,260,100,6);x.fillStyle='#ff8a1e';x.fillRect(l+10,260,100*clamp(k[2]||0),6);});}
   function peaksFor(buf){if(peakCache.has(buf))return peakCache.get(buf);const n=W-16,p=new Float32Array(n),d=buf.getChannelData(0),st=d.length/n,j=Math.max(1,Math.floor(st/60));
     for(let i=0;i<n;i++){let m=0;for(let k=Math.floor(i*st),e=Math.floor((i+1)*st);k<e;k+=j){const a=Math.abs(d[k]);if(a>m)m=a;}p[i]=m;}peakCache.set(buf,p);return p;}
+  let zoomPeaks={};
+  function peaksIn(buf,v){
+    if(v.length>=buf.duration)return peaksFor(buf);if(zoomPeaks.buf===buf&&zoomPeaks.start===v.start&&zoomPeaks.end===v.end)return zoomPeaks.p;
+    const n=W-16,p=new Float32Array(n),d=buf.getChannelData(0),from=v.start*buf.sampleRate,st=v.length*buf.sampleRate/n,j=Math.max(1,Math.floor(st/60));
+    for(let i=0;i<n;i++){let m=0;const k0=Math.floor(from+i*st),e=Math.min(d.length,Math.max(k0+1,Math.floor(from+(i+1)*st)));for(let k=k0;k<e;k+=j){const a=Math.abs(d[k]);if(a>m)m=a;}p[i]=m;}
+    zoomPeaks={buf,start:v.start,end:v.end,p};return p;}
   function left(x,ks){
     x.fillStyle='#000';x.fillRect(0,0,W,H);
     tabs(x,Object.entries(MODE).map(([m,[t]])=>[t,padMode===m&&!inStems()]));
@@ -259,10 +270,15 @@
     knobs(x,ks.slice(0,4));
     if(padMode==='chops'){
       if(!sampleBuf){txt(x,'No sample on Chops '+(activeChopTrack+1),W/2,110,24,'#9aa3b2','center');txt(x,'Load one in Beatdeck',W/2,142,18,'#6d7584','center');return;}
-      const p=peaksFor(sampleBuf),dur=sampleBuf.duration,X=t=>8+t/dur*(W-16),sel=slices[selSlice];
-      if(sel){x.fillStyle='#2b2140';x.fillRect(X(sel.start),36,Math.max(2,X(sel.end)-X(sel.start)),172);}
-      for(let i=0;i<p.length;i++){const t=i/p.length*dur;let c='#59616f';for(let s=slices.length-1;s>=0;s--)if(t>=slices[s].start&&t<slices[s].end){c=s===selSlice?'#fff':HEX[s%16];if(s===selSlice)break;}const h=Math.max(1,p[i]*76);x.fillStyle=c;x.fillRect(8+i,130-h,1,h*2);}
-      slices.forEach((s,i)=>{x.fillStyle=HEX[i%16];x.fillRect(X(s.start),36,i===selSlice?3:1,172);txt(x,i+1+'',X(s.start)+5,45,13,HEX[i%16]);});return;
+      const v=window.BeatdeckStretchChop?.view()||{start:0,end:sampleBuf.duration,length:sampleBuf.duration},p=peaksIn(sampleBuf,v),dur=sampleBuf.duration,X=t=>8+(t-v.start)/v.length*(W-16),sel=slices[selSlice],base=v.length<dur?126:130;
+      x.save();x.beginPath();x.rect(8,30,W-16,180);x.clip();
+      if(sel){x.fillStyle='#2b2140';x.fillRect(X(sel.start),36,Math.max(2,X(sel.end)-X(sel.start)),base*2-88);}
+      for(let i=0;i<p.length;i++){const t=v.start+i/p.length*v.length;let c='#59616f';for(let s=slices.length-1;s>=0;s--)if(t>=slices[s].start&&t<slices[s].end){c=s===selSlice?'#fff':HEX[s%16];if(s===selSlice)break;}const h=Math.max(1,p[i]*(base-54));x.fillStyle=c;x.fillRect(8+i,base-h,1,h*2);}
+      slices.forEach((s,i)=>{const l=X(s.start);if(l<0||l>W)return;x.fillStyle=HEX[i%16];x.fillRect(l,36,i===selSlice?3:1,base*2-88);txt(x,i+1+'',l+5,45,13,HEX[i%16]);});
+      if(sel&&v.length<dur){x.fillStyle='#ff8a1e';x.fillRect(X(sel.end)-3,36,3,base*2-88);}
+      x.restore();
+      if(v.length<dur){x.fillStyle='#2a2f39';x.fillRect(8,204,W-16,5);x.fillStyle='#fff';x.fillRect(8+v.start/dur*(W-16),204,Math.max(5,v.length/dur*(W-16)),5);}   // where you are in the whole sample
+      return;
     }
     if(padMode==='loops'){for(let i=0;i<8;i++){const L=loops[i],l=(i%4)*120+4,t=i<4?124:36;x.fillStyle=L.buf?HEX[i*2]:'#1a1d24';x.globalAlpha=L.state==='off'?.35:1;x.fillRect(l,t,112,82);x.globalAlpha=1;txt(x,i+1+'',l+8,t+16,16);txt(x,L.buf?L.name||'Loop':'empty',l+8,t+44,15,'#fff','left',98);if(L.buf&&L.state!=='off')txt(x,L.state,l+8,t+66,13,'#fff','left',98);}return;}
     const top=clamp(Math.floor(selLane/8)*8,0,LANES-8),rh=21.5;
@@ -306,7 +322,7 @@
   function signature(now){
     if(cal)return ['cal'+cal.step,'cal'+cal.step];
     const k=KNOBS().map(q=>q?q[1]:'').join('|'),h=hintUntil>now?hint:'',base=[padMode,inStems()?JSON.stringify(stems().state()):'',selLane,selSlice,activeChopTrack,k,laneMuted.join('')];
-    const body=padMode==='chops'?[sampleName,!!sampleBuf,sampleBuf?.length,slices.map(s=>s.start.toFixed(4)+','+s.end.toFixed(4)).join()]
+    const body=padMode==='chops'?[sampleName,!!sampleBuf,sampleBuf?.length,samplerZoom,sampleViewPosition,slices[selSlice]!==followedSamplerSlice,slices.map(s=>s.start.toFixed(4)+','+s.end.toFixed(4)).join()]
       :padMode==='loops'?loops.map(L=>L.name+L.state+!!L.buf):[isPlaying?lastCol:-1,steps.map(r=>r.map(c=>c.on||c.notes?.length?Math.round(c.vel*20):'').join('.')).join('/')];
     return [base.concat(body).join('~'),[...base,slices.length,songMode,clickOn,editPat,isPlaying,playPat,recOn,JSON.stringify(window.BeatdeckCount?.state()||0),JSON.stringify((({bar,total,beat})=>[bar,total,beat<0])(window.BeatdeckBars?.here()||{})),h,wheel,fixed,recording()?tick:''].join('~')];
   }

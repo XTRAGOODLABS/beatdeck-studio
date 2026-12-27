@@ -49,8 +49,10 @@
   }
   function preparation(track,slice,pitch=0,inspect=false){
     const tr=trackState(track),sl=tr.slices[slice],source=tr.sampleBuf;if(!source||!sl)return null;
-    const p=withChopTrack(track,()=>cleanSlice(sl)),tempo=tr.matchTempo&&tr.sampleBpm>0?bpm/tr.sampleBpm:1;
-    const totalPitch=clamp(p.pitch+pitch,-24,24),key=[id(source),p.start,p.end,p.rev,p.fadeIn,p.fadeOut,tempo,totalPitch].join(':');
+    const p=withChopTrack(track,()=>cleanSlice(sl)),tape=settings.stretchMode!=='stretch',match=!tape&&tr.matchTempo&&tr.sampleBpm>0?bpm/tr.sampleBpm:1;
+    // A chop's own length works in both modes. In Tape mode only the length is prepared; pitch and tempo still act like tape.
+    const tempo=p.stretch===1?match:Math.max(.25,Math.min(4,match/p.stretch));
+    const totalPitch=tape?0:clamp(p.pitch+pitch,-24,24),key=[id(source),p.start,p.end,p.rev,p.fadeIn,p.fadeOut,tempo,totalPitch].join(':');
     const estimate=Math.ceil((p.end-p.start)*source.sampleRate/tempo)*Math.min(2,source.numberOfChannels)*4;
     if(inspect)return {key,estimate};
     let entry=prepared.get(key);if(entry)return entry;
@@ -74,10 +76,13 @@
 
     return entry;
   }
+  const needsPrepared=(track,slice)=>settings.stretchMode==='stretch'||(Number(trackState(track).slices[slice]?.stretch)||1)!==1;
+  const anyPrepared=()=>settings.stretchMode==='stretch'||chopTracks.some((_,i)=>trackState(i).slices.some(s=>(Number(s.stretch)||1)!==1));
   const originalVoice=playSamplerVoice;
   playSamplerVoice=(n,time,velocity,options={})=>{
     options={...options,automated:runtimeParams[chopContextTrack]};
-    if(settings.stretchMode!=='stretch'||options.prepared)return originalVoice(n,time,velocity,options);
+    if(options.prepared||!needsPrepared(chopContextTrack,n))return originalVoice(n,time,velocity,options);
+    if(settings.stretchMode!=='stretch')options.preparedTape=true;
     const track=chopContextTrack,ctx=ac,generation=projectGeneration,playbackGeneration=stopGeneration,entry=preparation(track,n,options.pitch||0);if(!entry)return null;
     if(entry.buffer)return originalVoice(n,time,velocity,{...options,prepared:entry.buffer});
     const proxy={track,ctx,mode:options.forceGate?'hold':slices[n]?.mode||'oneshot',cancelled:false,voice:null,
@@ -131,10 +136,9 @@
       voice?.release(time+Math.max(.005,(event.duration||1)*secondsPer16()));return;
     }return oldPlayEvent(event,time,voices,ctx,bus);
   };
-  async function prepareSequence(sequence){
-    if(settings.stretchMode!=='stretch')return;
-    const requests=new Map(),required=new Set();
-    const request=(track,slice,pitch=0)=>{const spec=preparation(track,slice,pitch,true);if(spec)requests.set(spec.key,{track,slice,pitch,...spec});};
+  function sequenceRequests(sequence){
+    const requests=new Map();
+    const request=(track,slice,pitch=0)=>{if(!needsPrepared(track,slice))return;const spec=preparation(track,slice,pitch,true);if(spec)requests.set(spec.key,{track,slice,pitch,...spec});};
     for(const entry of sequence){
       const p=typeof entry==='number'?entry:entry.pattern,bar=typeof entry==='number'?0:entry.bar,region=entry.regionId;
       const page=region?songRegionPage(region,bar):patterns[p];if(!page)continue;
@@ -145,17 +149,24 @@
       }
     }
     for(const e of seqEvents)if(e.type==='note'&&isChopLane(e.lane))request(e.lane-CHOP,e.slice-1,e.melodic?e.pitch||0:0);
+    return requests;
+  }
+  async function prepareSequence(sequence){
+    if(!anyPrepared())return;
+    const requests=sequenceRequests(sequence),required=new Set();
     if([...requests.values()].reduce((sum,r)=>sum+r.estimate,0)>128*1024*1024)throw Error('This stretched arrangement exceeds 128 MB. Use Tape mode or a shorter selection.');
     for(const r of requests.values()){const e=preparation(r.track,r.slice,r.pitch);if(e){required.add(e);await e.promise;}}
     if([...required].some(e=>!prepared.has(e.key)))throw Error("This stretched arrangement exceeds the prepared-audio cache. Use Tape mode or a shorter selection.");
   }
   const oldStart=start;
   start=()=>{
-    if(settings.stretchMode!=='stretch')return oldStart();
-    if(isPlaying||pendingStart||audioStarting)return;const generation=++startGeneration;pendingStart=true;audioStarting=true;emit();
+    if(!anyPrepared())return oldStart();
+    if(isPlaying||pendingStart||audioStarting)return;
+    if([...sequenceRequests(exportSeq()).keys()].every(key=>prepared.get(key)?.buffer))return oldStart();   // everything is ready: start on time
+    const generation=++startGeneration;pendingStart=true;audioStarting=true;emit();
     return prepareSequence(exportSeq()).then(()=>{if(generation===startGeneration){pendingStart=false;audioStarting=false;oldStart();}}).catch(e=>{if(generation===startGeneration)toast('Could not prepare playback: '+e.message);}).finally(()=>{if(generation===startGeneration){pendingStart=false;audioStarting=false;emit();}});
   };
-  window.BeatdeckPrepare=()=>{if(settings.stretchMode==='stretch')prepareSequence(exportSeq()).catch(()=>{});};
+  window.BeatdeckPrepare=()=>{if(anyPrepared())prepareSequence(exportSeq()).catch(()=>{});};
   const oldRender=renderBeat;
   function renderPrepared(sequence){const prior=runtimeParams;runtimeParams=Object.create(null);try{return oldRender(sequence);}finally{runtimeParams=prior;}}
   renderBeat=async sequence=>{const generation=projectGeneration;await prepareSequence(sequence);if(generation!==projectGeneration)throw Error('The project changed during preparation.');return renderPrepared(sequence);};
@@ -313,7 +324,21 @@
   const oldMidi=onMidi;onMidi=event=>{if(learning)return oldMidi(event);if(window.Code25?.handle(event))return;oldMidi(event);};
   const oldWire=wirePorts;wirePorts=()=>{oldWire();if(isCode25())midiOut=null;window.Code25?.refresh();};
   window.addEventListener('blur',()=>{sustainDown=false;for(const key of [...keys.keys()])keyOff(key,true);});
-  window.BD={state,setSampleMono:value=>{rememberSampleEdit();sampleMono=!!value;afterSampleEdit();touch();},notes,addNote,updateNote,deleteNote,selectSlice,auditionSlice,releaseAudition:keyOff,
+  // The length of the selected chop, 1 = as recorded. Pitch stays the same.
+  let stretchTimer=null;
+  function warmChop(){clearTimeout(stretchTimer);stretchTimer=setTimeout(()=>{if(!sampleBuf||!slices[selSlice]||!needsPrepared(activeChopTrack,selSlice))return;try{preparation(activeChopTrack,selSlice)?.promise.catch(e=>toast(e.message));}catch(e){toast(e.message);}},180);}
+  const oldAfterEdit=afterSampleEdit;afterSampleEdit=()=>{oldAfterEdit();warmChop();};
+  function chopSeconds(){
+    if(!sampleBuf||!slices[selSlice])return 0;const p=cleanSlice(slices[selSlice]);
+    return (p.end-p.start)*p.stretch/rate()/(settings.stretchMode==='stretch'?1:2**(p.pitch/12));
+  }
+  function setStretch(value){
+    if(!sampleBuf||!slices[selSlice])return false;
+    const p=cleanSlice(slices[selSlice]),next=clamp(value,.25,4);
+    if((p.end-p.start)*next*sampleBuf.sampleRate*Math.min(2,sampleBuf.numberOfChannels)*4>120*1024*1024){toast('That chop is too long to stretch that far. Use a shorter chop.');return false;}
+    editSample('stretch',next,true,true);touch();return true;
+  }
+  window.BD={state,getStretch:()=>Number(slices[selSlice]?.stretch)||1,setStretch,chopSeconds,setSampleMono:value=>{rememberSampleEdit();sampleMono=!!value;afterSampleEdit();touch();},notes,addNote,updateNote,deleteNote,selectSlice,auditionSlice,releaseAudition:keyOff,
     selectTrack:i=>{setActiveChopTrack(Math.floor(clamp(i,0,3)));touch();},selectDrum:i=>{selectLane(Math.floor(clamp(i,0,15)));touch();},
     setPadMode:mode=>{setPadMode(mode);touch();},setKeyboardMode:mode=>{sustainDown=false;for(const key of [...keys.keys()])keyOff(key,true);settings.keyboardMode=mode==='chops'?'chops':'keys';touch();},
     setProjectKey:(root,scale)=>{settings.rootNote=Math.floor(clamp(root,24,96));settings.scale=['major','minor'].includes(scale)?scale:'chromatic';touch();},
