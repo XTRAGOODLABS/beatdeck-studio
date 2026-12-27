@@ -77,7 +77,7 @@
       let ok=false,last;for(let i=0;i<6&&!ok;i++){try{await connect();ok=true;}catch(e){last=e;details='Try '+(i+1)+': '+e.message+(pathNote?' ['+pathNote+']':'');await disconnect(false);await wait(600);}}
       if(!ok)throw last;
       usedMidi=window.MaschineMK3?.status().active||false;if(usedMidi)MaschineMK3.leave();
-      down={};holdUsed={};prevKnob=prevWheel=null;acc={};lastLights=['',''];lastSig=['',''];sending=[false,false];hidBusy=false;padWait.clear();padDown.clear();
+      down={};holdUsed={};prevKnob=prevWheel=null;acc={};turned.fill(0);lastLights=['',''];lastSig=['',''];sending=[false,false];hidBusy=false;padWait.clear();padDown.clear();
       cal=layout?null:{step:'pad'};hid.addEventListener('inputreport',onReport);
       live=true;store.set(ON,true);details='';message='';splashUntil=performance.now()+1800;await splash();timer=setInterval(loop,33);
     }catch(e){await disconnect(false);const b=await helpersBack();message=(e.name==='NotFoundError'?'The MK3 was not found. Check its USB cable':e.message)+'.'+b;}
@@ -191,7 +191,10 @@
         ['Filter',s.cutoff>=1000?(s.cutoff/1000).toFixed(1)+'k':Math.round(s.cutoff)+'',BD.getParam('cutoff'),n=>BD.setParam('cutoff',BD.getParam('cutoff')+n/1500)]]
        :[['Volume',pct(laneVol[selLane]),laneVol[selLane],n=>setLaneVol(selLane,clamp(laneVol[selLane]+n/1000))],null,null,null])];
   };
-  function turn(i,n){KNOBS()[i]?.[3](n);}
+  // Knobs can report hundreds of times a second. Add the turns up and apply them once per loop, so playback never waits.
+  const turned=new Array(8).fill(0);
+  function turn(i,n){turned[i]+=n;}
+  function applyTurns(){if(!turned.some(n=>n))return;const ks=KNOBS();for(let i=0;i<8;i++){const n=turned[i];turned[i]=0;if(n)ks[i]?.[3](n);}}
   function spin(n){
     if(wheel==='tempo')setBpm(clamp(bpm+n,40,240));else if(wheel==='swing')setSwing(clamp(swing+n,0,60));else if(wheel==='volume')setMaster(clamp(+master.value+n*2,0,100));
     else if(padMode==='chops')BD.selectSlice(clamp(selSlice+n,0,Math.max(0,slices.length-1)));else selectLane(selLane+n);
@@ -327,7 +330,7 @@
     return [base.concat(body).join('~'),[...base,slices.length,songMode,clickOn,editPat,isPlaying,playPat,recOn,JSON.stringify(window.BeatdeckCount?.state()||0),JSON.stringify((({bar,total,beat})=>[bar,total,beat<0])(window.BeatdeckBars?.here()||{})),h,wheel,fixed,recording()?tick:''].join('~')];
   }
   function loop(){
-    if(!live)return;lights();if(++tick%2)return;const now=performance.now();if(now<splashUntil)return;
+    if(!live)return;try{applyTurns();}catch(e){console.error(e);}lights();if(++tick%2)return;const now=performance.now();if(now<splashUntil)return;
     const sig=signature(now),ks=cal?null:KNOBS();
     if(cal&&(sig[0]!==lastSig[0]||sig[1]!==lastSig[1])&&!sending[0]&&!sending[1])calScreen();
     for(const s of [0,1])if(sig[s]!==lastSig[s]&&!sending[s]){if(!cal)(s?right(cv[1],ks,now):left(cv[0],ks));lastSig[s]=sig[s];sendScreen(s);}

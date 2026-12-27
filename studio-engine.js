@@ -78,13 +78,17 @@
   }
   const needsPrepared=(track,slice)=>settings.stretchMode==='stretch'||(Number(trackState(track).slices[slice]?.stretch)||1)!==1;
   const anyPrepared=()=>settings.stretchMode==='stretch'||chopTracks.some((_,i)=>trackState(i).slices.some(s=>(Number(s.stretch)||1)!==1));
+  const lastReady=new WeakMap();
   const originalVoice=playSamplerVoice;
   playSamplerVoice=(n,time,velocity,options={})=>{
     options={...options,automated:runtimeParams[chopContextTrack]};
     if(options.prepared||!needsPrepared(chopContextTrack,n))return originalVoice(n,time,velocity,options);
     if(settings.stretchMode!=='stretch')options.preparedTape=true;
     const track=chopContextTrack,ctx=ac,generation=projectGeneration,playbackGeneration=stopGeneration,entry=preparation(track,n,options.pitch||0);if(!entry)return null;
-    if(entry.buffer)return originalVoice(n,time,velocity,{...options,prepared:entry.buffer});
+    if(entry.buffer){lastReady.set(trackState(track).slices[n],{source:entry.source,pitch:options.pitch||0,buffer:entry.buffer});return originalVoice(n,time,velocity,{...options,prepared:entry.buffer});}
+    // A new length is still being made: play the last one on time rather than the new one late.
+    const ready=lastReady.get(trackState(track).slices[n]);
+    if(typeof ctx.startRendering!=='function'&&isPlaying&&ready?.source===entry.source&&ready.pitch===(options.pitch||0)){entry.promise.catch(()=>{});return originalVoice(n,time,velocity,{...options,prepared:ready.buffer});}
     const proxy={track,ctx,mode:options.forceGate?'hold':slices[n]?.mode||'oneshot',cancelled:false,voice:null,
       release(at,r){if(this.voice){this.voice.release(at,r);return;}if(at==null||at<=ctx.currentTime)this.cancelled=true;else this.releaseAt={at,r};},stopNow(){this.cancelled=true;this.voice?.stopNow();}};
     if(typeof ctx.startRendering==='function')throw Error('Prepare samples before rendering.');

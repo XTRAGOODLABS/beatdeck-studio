@@ -12,6 +12,12 @@
     return BD.setStretch(want);
   }
 
+  /* ---- keep playback smooth while a knob turns ---- */
+  // Mixing a long sample down to one channel is slow, so do it once per sample instead of on every redraw.
+  const mixes=new WeakMap(),oldMono=mono;mono=()=>{let m=mixes.get(sampleBuf);if(!m){m=oldMono();mixes.set(sampleBuf,m);}return m;};
+  // Redraw the waveform at most once per screen refresh.
+  let drawing=0;const drawNow=drawWave;drawWave=()=>{if(!drawing)drawing=requestAnimationFrame(()=>{drawing=0;drawNow();});};
+
   /* ---- zoom ---- */
   let edge='start',moved=false;   // moved: you slid the view yourself, so zoom in there
   const oldEdit=editSample;editSample=(field,...rest)=>{if(field==='start'||field==='end'){edge=field;moved=false;}return oldEdit(field,...rest);};
