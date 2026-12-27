@@ -22,7 +22,11 @@
     const part=partFor(i);
     if(part>=0){
       next=null;queuedPat=null;
-      if(isPlaying){if(songMode&&part===songPos){renderPatBar();return;}next={part};renderPatBar();return;}
+      if(isPlaying){
+        // Show the part right away. The MK3 screen shows the same letter, also when Follow playback is off.
+        const here=songMode&&part===songPos;if(!here)next={part};
+        editIndependentSongBar(seqSections()[part],here?Math.max(0,seqPartBar):0,false);renderPatBar();return;
+      }
       mode(true);held=false;editIndependentSongBar(seqSections()[part],0,false);next={part};renderPatBar();return;
     }
     selectPattern(i);prepare();
