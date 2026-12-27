@@ -155,6 +155,7 @@
     if(isPlaying||pendingStart||audioStarting)return;const generation=++startGeneration;pendingStart=true;audioStarting=true;emit();
     return prepareSequence(exportSeq()).then(()=>{if(generation===startGeneration){pendingStart=false;audioStarting=false;oldStart();}}).catch(e=>{if(generation===startGeneration)toast('Could not prepare playback: '+e.message);}).finally(()=>{if(generation===startGeneration){pendingStart=false;audioStarting=false;emit();}});
   };
+  window.BeatdeckPrepare=()=>{if(settings.stretchMode==='stretch')prepareSequence(exportSeq()).catch(()=>{});};
   const oldRender=renderBeat;
   function renderPrepared(sequence){const prior=runtimeParams;runtimeParams=Object.create(null);try{return oldRender(sequence);}finally{runtimeParams=prior;}}
   renderBeat=async sequence=>{const generation=projectGeneration;await prepareSequence(sequence);if(generation!==projectGeneration)throw Error('The project changed during preparation.');return renderPrepared(sequence);};
@@ -247,7 +248,7 @@
     byId('readyBanner').hidden=true;setPadMode(padMode);renderBinds();wirePorts();showCode25Preset();emit();
   }
   function transport(action){
-    if(action==='start'){if(!isPlaying)start();}else if(action==='play')(isPlaying||pendingStart||audioStarting)?stop():start();else if(action==='stop')stop();else if(action==='record')setRec(!recOn);
+    if(action==='start'){if(!isPlaying)start();}else if(action==='play')(isPlaying||pendingStart||audioStarting)?stop():window.BeatdeckBars?.justStopped()?window.BeatdeckBars.zero():start();else if(action==='stop')(isPlaying||pendingStart||audioStarting||!window.BeatdeckBars)?stop():window.BeatdeckBars.zero();else if(action==='record')setRec(!recOn);
     else if(action==='recordSong')recordSongTake();else if(action==='rewind'){stop();songPos=0;seqLastSongTick=0;setEditorBar(0);}
     else if(action==='undo')undoSequence();else if(action==='redo')redoSequence();touch();
   }
@@ -326,6 +327,6 @@
     save:()=>ProjectAPI?saveSongProject():store.set(patKey(),captureProjectState()),midiInputs:()=>midiAccess?[...midiAccess.inputs.values()].map(p=>({id:p.id,name:p.name,state:p.state,connection:p.connection})):[],connectMidi:()=>connectMidi(),useCode25,
     legacyMapping:()=>JSON.parse(JSON.stringify(midiCfg)),storeGet:key=>store.get(key),storeSet:(key,value)=>store.set(key,value),report:toast,previewLibrary,stopPreview};
   restoreStudio(store.get(patKey())?.studio);
-  useCode25();
+  if(midiCfg.profile!=='maschine-mk3')useCode25();
   setInterval(emit,300);
 })();

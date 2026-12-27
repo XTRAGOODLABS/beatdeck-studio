@@ -11,6 +11,20 @@ contextBridge.exposeInMainWorld('beatdeckSys', {
   quitMaschine: () => ipcRenderer.invoke('ni:quitMaschine'),
 });
 
+contextBridge.exposeInMainWorld('beatdeckAudio', { askMic: () => ipcRenderer.invoke('audio:askMic') });
+contextBridge.exposeInMainWorld('beatdeckStems', {
+  check: () => ipcRenderer.invoke('stems:check'),
+  split: wav => ipcRenderer.invoke('stems:split', wav),
+  cancel: () => ipcRenderer.invoke('stems:cancel'),
+  onProgress: callback => { ipcRenderer.on('stems:progress', (_event, p) => callback(p)); },
+});
+contextBridge.exposeInMainWorld('beatdeckMK3', {
+  status: () => ipcRenderer.invoke('mk3:status'),
+  pause: () => ipcRenderer.invoke('mk3:pause'),
+  resume: () => ipcRenderer.invoke('mk3:resume'),
+  diagnose: () => ipcRenderer.invoke('mk3:diagnose'),
+});
+
 contextBridge.exposeInMainWorld('beatdeckProjects', {
   libraryInfo:()=>ipcRenderer.invoke('projects:libraryInfo'),
   addFolder:kind=>ipcRenderer.invoke('projects:addFolder',kind),
@@ -18,6 +32,7 @@ contextBridge.exposeInMainWorld('beatdeckProjects', {
   scanFolder:(kind,id)=>ipcRenderer.invoke('projects:scanFolder',kind,id),
   readLibrarySample:id=>ipcRenderer.invoke('projects:readLibrarySample',id),
   info:()=>ipcRenderer.invoke('projects:info'),
+  songMove:again=>ipcRenderer.invoke('projects:songMove',!!again),
   resume:id=>ipcRenderer.invoke('projects:resume',id),
   save:(payload,saveAs)=>ipcRenderer.invoke('projects:save',payload,!!saveAs),
   open:id=>ipcRenderer.invoke('projects:open',id||null),
